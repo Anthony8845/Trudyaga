@@ -63,6 +63,23 @@ export interface SalaryPayment {
   created_at?: string;
 }
 
+// ---------- Распределение по объекту (только чтение) ----------
+export interface ObjectDistributionRow {
+  worker_id: number;
+  full_name: string;
+  brigade_id: number | null;
+  brigade_name: string | null;
+  total_earned: number;
+  participant_count: number;
+  object_total: number;
+}
+
+// ---------- Состав бригад на объекте ----------
+export interface ObjectBrigade {
+  object_id: number;
+  brigade_id: number;
+}
+
 
 // ---------- Бригады ----------
 export async function getBrigades(): Promise<Brigade[]> {
@@ -213,6 +230,7 @@ export async function getWorkLogsGroupedByBrigade() {
       object:objects(id, name, address),
       object_id
     `)
+    .gt('quantity', 0) 
     .order('log_date', { ascending: false });
 
   if (error) throw error;
@@ -325,6 +343,17 @@ export async function addWorkLogForBrigade(
   if (wError) throw wError;
   if (!workers.length) throw new Error('В бригаде нет сотрудников');
 
+  // Автоматически добавляем бригаду в состав объекта (пункт 1)
+  if (objectId) {
+    const { error: obError } = await supabase
+      .from('object_brigades')
+      .upsert(
+        { object_id: objectId, brigade_id: brigadeId },
+        { onConflict: 'object_id,brigade_id' }
+      );
+    if (obError) throw obError;
+  }
+
   const { data: wt, error: wtError } = await supabase
     .from('work_types')
     .select('rate')
@@ -343,7 +372,7 @@ export async function addWorkLogForBrigade(
       quantity,
       log_date: date,
       object_id: objectId,
-      is_brigade: true, // помечаем как бригадную
+      is_brigade: true,
     } as any);
     await supabase.from('work_logs').update({ amount: amountPerWorker }).eq('id', log.id);
     log.amount = amountPerWorker;
@@ -358,8 +387,20 @@ export async function updateWorkLog(id: number, updates: Partial<WorkLog>): Prom
 }
 
 export async function deleteWorkLog(id: number): Promise<void> {
+  // Получаем object_id до удаления
+  const { data: log } = await supabase
+    .from('work_logs')
+    .select('object_id')
+    .eq('id', id)
+    .single();
+
   const { error } = await supabase.from('work_logs').delete().eq('id', id);
   if (error) throw error;
+
+  // Триггер должен сам пересчитать, но на всякий случай
+  if (log?.object_id) {
+    await supabase.rpc('recalc_object_distribution', { p_object_id: log.object_id });
+  }
 }
 
 // ---------- Зарплатный отчёт ----------
@@ -520,3 +561,50 @@ export async function deleteSalaryPayment(id: number): Promise<void> {
   if (error) throw error;
 }
 
+export async function getObjectBrigades(objectId: number): Promise<ObjectBrigade[]> {
+  const { data, error } = await supabase
+    .from('object_brigades')
+    .select('object_id, brigade_id')
+    .eq('object_id', objectId);
+  if (error) throw error;
+  return data;
+}
+
+export async function addBrigadeToObject(objectId: number, brigadeId: number) {
+  const { data, error } = await supabase.rpc('add_brigade_to_object', {
+    p_object_id: objectId,
+    p_brigade_id: brigadeId,
+  });
+  if (error) throw error;
+  return (Array.isArray(data) ? data[0] : data) as {
+    participants: number;
+    total: number;
+    per_worker: number;
+  };
+}
+
+export async function removeBrigadeFromObject(objectId: number, brigadeId: number) {
+  const { data, error } = await supabase.rpc('remove_brigade_from_object', {
+    p_object_id: objectId,
+    p_brigade_id: brigadeId,
+  });
+  if (error) throw error;
+  return (Array.isArray(data) ? data[0] : data) as {
+    participants: number;
+    total: number;
+    per_worker: number;
+  };
+}
+
+export async function previewObjectDistribution(objectId: number) {
+  const { data, error } = await supabase.rpc('preview_object_distribution', {
+    p_object_id: objectId,
+  });
+  if (error) throw error;
+  const row = Array.isArray(data) ? data[0] : data;
+  return {
+    participants: row?.participants ?? 0,
+    total: row?.total ?? 0,
+    per_worker: row?.per_worker ?? 0,
+  };
+}

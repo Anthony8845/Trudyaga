@@ -53,24 +53,31 @@ function PaymentsContent() {
     comment: '',
     period: '',
   });
-
+  const [paymentsByDate, setPaymentsByDate] = useState<SalaryPayment[]>([]);
   const [salarySummary, setSalarySummary] = useState<Record<number, number>>({});
 
   const loadData = async () => {
-    const start = selectedPeriod; // "YYYY-MM-01"
-    const end = new Date(new Date(start).getFullYear(), new Date(start).getMonth() + 1, 0)
-      .toISOString()
-      .split('T')[0]; // последний день выбранного месяца
+    const [year, month] = selectedPeriod.split('-').map(Number);
+    const start = selectedPeriod;
+    const lastDayDate = new Date(Date.UTC(year, month, 0));
+    const end = lastDayDate.toISOString().split('T')[0];
 
-    const [w, p, report] = await Promise.all([
+    // Всегда берем выплаты по дате платежа для расчета остатка (баланса)
+    const paymentsByDate = await getSalaryPayments(start, end);
+
+    // А для истории (списка) берем в зависимости от viewMode
+    const paymentsForHistory = viewMode === 'byPeriod'
+      ? await getSalaryPaymentsByPeriod(selectedPeriod)
+      : paymentsByDate;
+
+    const [w, report] = await Promise.all([
       getWorkers(),
-      viewMode === 'byPeriod'
-        ? getSalaryPaymentsByPeriod(selectedPeriod)
-        : getSalaryPayments(start, end),
       getSalaryReport(start, end),
     ]);
+
     setWorkers(w);
-    setPayments(p);
+    setPayments(paymentsForHistory); // В этот массив пойдет то, что мы будем показывать в модалке
+    setPaymentsByDate(paymentsByDate); // <--- Новый стейт для баланса
 
     const summary: Record<number, number> = {};
     report.forEach((brigade: any) => {
@@ -87,6 +94,7 @@ function PaymentsContent() {
 
     const openWorkerPayments = async (worker: Worker) => {
       setSelectedWorker(worker);
+      // Используем payments, который уже отфильтрован по viewMode
       const filtered = payments.filter(p => p.worker_id === worker.id);
       setWorkerPayments(filtered);
     };
@@ -154,7 +162,8 @@ function PaymentsContent() {
   };
 
   const getWorkerPaymentTotal = (workerId: number) => {
-    return payments
+    // Считаем по датам платежей!
+    return paymentsByDate
       .filter(p => p.worker_id === workerId)
       .reduce((sum, p) => sum + p.amount, 0);
   };

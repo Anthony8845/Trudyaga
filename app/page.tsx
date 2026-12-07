@@ -21,6 +21,8 @@ import {
 } from '@/lib/data';
 import { formatDate, formatMoney } from '@/lib/utils';
 import { supabase } from '@/lib/supabase';
+// import { ObjectDistribution } from '@/components/ObjectDistribution';
+import { ObjectBrigadesEditor } from '@/components/ObjectBrigadesEditor';
 
 interface WorkRow {
   id: number;
@@ -1005,6 +1007,7 @@ export default function DashboardPage() {
                     ✎ Редактировать объект
                   </button>
                 )}
+                
               </summary>
               <div className="px-4 pb-4 space-y-3">
                 {/* Бригадные работы */}
@@ -1075,6 +1078,11 @@ export default function DashboardPage() {
                       </div>
                     ))}
                   </div>
+                )}
+
+                {/* {obj.id !== null && <ObjectDistribution objectId={obj.id} />} */}
+                {obj.id !== null && isManager && (
+                  <ObjectBrigadesEditor objectId={obj.id} allBrigades={brigades} />
                 )}
 
                 {/* Комментарии */}
